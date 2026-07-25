@@ -1,60 +1,145 @@
-# User Payout Management System
+<div align="center">
+  
+# 💰 User Payout Management System
 
-A Node.js backend application designed to handle affiliate sales, advance payouts, reconciliation, and withdrawal restrictions.
+**A robust, scalable backend system designed to handle affiliate sales, advance payouts, reconciliation logic, and complex withdrawal restrictions.**
 
-## Project Setup
+[![Node.js](https://img.shields.io/badge/Node.js-18.x-339933?style=for-the-badge&logo=nodedotjs&logoColor=white)](https://nodejs.org/)
+[![Express.js](https://img.shields.io/badge/Express.js-4.x-000000?style=for-the-badge&logo=express&logoColor=white)](https://expressjs.com/)
+[![SQLite](https://img.shields.io/badge/SQLite-3.x-003B57?style=for-the-badge&logo=sqlite&logoColor=white)](https://www.sqlite.org/)
+[![MVC Architecture](https://img.shields.io/badge/Architecture-MVC%20%2B%20Services-blueviolet?style=for-the-badge)]()
 
-1. **Install Dependencies:**
-   ```bash
-   npm install
-   ```
-2. **Start the Server:**
-   ```bash
-   npm start
-   ```
-   *(Or run `node src/index.js`)*
+</div>
 
-3. **Run Tests (E2E simulation):**
-   Ensure the server is running on port 3000, then execute:
-   ```bash
-   ./test.sh
-   ```
+---
 
-## Low-Level Design (LLD) & Architecture
+## 📑 Table of Contents
+- [Overview](#-overview)
+- [System Architecture (LLD)](#-system-architecture-lld)
+- [Database Schema](#-database-schema)
+- [Quick Start](#-quick-start)
+- [API Endpoints](#-api-endpoints)
+- [Business Rules & Edge Cases](#-business-rules--edge-cases)
+- [Design Decisions & Trade-offs](#-design-decisions--trade-offs)
 
-This project is structured using the **MVC (Model-View-Controller) pattern** with an additional **Service Layer** for business logic separation.
+---
 
-*   **`src/database.js`**: Handles SQLite connection and automatic schema initialization.
-*   **`src/models/` (Data Access Layer)**: Contains static classes (`UserModel`, `SaleModel`, `WithdrawalModel`) that act as DAOs (Data Access Objects). They abstract raw SQL queries away from the business logic.
-*   **`src/services/` (Business Logic Layer)**: Contains `PayoutService` and `WithdrawalService`. This is where the core logic resides (e.g., calculating 10% advance, reconciling approved/rejected sales, checking 24-hr withdrawal limits).
-*   **`src/index.js` (Controller/Routing)**: Express.js setup. Maps HTTP requests to the appropriate Service methods.
+## 🚀 Overview
 
-### Database Schema (SQLite)
+This project was built to fulfill the **SDE Intern Assignment**. It provides a fully functional backend API that manages user balances based on affiliate sales. It automatically provisions 10% advance payouts for pending sales, processes reconciliations (approvals/rejections), enforces 24-hour withdrawal limits, and gracefully recovers failed payouts via webhooks.
 
-We opted for a relational database (SQLite for local/in-memory ease, mimicking PostgreSQL/MySQL) as the requirements clearly show relational dependencies between Users, Sales, and Withdrawals.
+---
 
-1.  **`users` Table:**
-    *   `id` (PK), `name`
-    *   `withdrawable_balance` (Real): Single source of truth for user funds.
-    *   `last_withdrawal_time` (DateTime): Used to enforce the 24-hr withdrawal limit.
-2.  **`sales` Table:**
-    *   `id` (PK), `user_id` (FK)
-    *   `status`: 'pending', 'approved', 'rejected'
-    *   `earning`, `advance_paid`
-    *   `reconciled` (Boolean): Ensures a sale is only reconciled once.
-3.  **`withdrawals` Table:**
-    *   `id` (PK), `user_id` (FK), `amount`
-    *   `status`: 'initiated', 'completed', 'failed', 'rejected', 'cancelled'
+## 🏗 System Architecture (LLD)
 
-### Handling Edge Cases & Business Rules
+The application is structured using a strict separation of concerns, heavily inspired by the **Service-Oriented MVC pattern**.
 
-1.  **Advance Payout Idempotency**: The `advance_paid` column in `sales` and the `reconciled` flag ensure that if the advance payout job runs multiple times, a sale only ever receives the advance once. The query specifically filters for `advance_paid = 0`.
-2.  **Negative Balance on Rejected Sales**: If a user is given an advance (e.g. ₹5 on a ₹50 sale) and withdraws it, but the sale is later rejected, the system subtracts ₹5 from their `withdrawable_balance`. This can lead to a negative balance, which is semantically correct (the user owes the system). Future approved sales will naturally offset this debt before they can withdraw again.
-3.  **24-Hour Withdrawal Restriction**: Before initiating a withdrawal, `WithdrawalService` checks the `last_withdrawal_time`. If the time difference is less than 24 hours, the request is rejected.
-4.  **Failed Payout Recovery**: A webhook endpoint (`/api/webhooks/payouts`) simulates receiving a failure notice from a payment gateway. If a withdrawal fails or is cancelled, the amount is credited back to `withdrawable_balance`, and the `last_withdrawal_time` is cleared, allowing the user to retry immediately without waiting another 24 hours.
+```mermaid
+graph TD
+    Client([Client / Admin]) -->|HTTP Requests| Router[Express Router]
+    Router --> Controllers[API Controllers]
+    Controllers --> Services[Business Logic Services]
+    
+    subgraph Core Business Logic
+        Services --> PayoutService[Payout Service]
+        Services --> WithdrawalService[Withdrawal Service]
+    end
+    
+    PayoutService --> Models[Data Access Models]
+    WithdrawalService --> Models
+    
+    subgraph Data Access Layer
+        Models --> UserModel[User Model]
+        Models --> SaleModel[Sale Model]
+        Models --> WithdrawalModel[Withdrawal Model]
+    end
+    
+    UserModel --> DB[(SQLite Database)]
+    SaleModel --> DB
+    WithdrawalModel --> DB
+```
 
-## Trade-offs & Design Decisions
+*   **`database.js`**: Bootstraps the SQLite connection and handles automatic schema provisioning.
+*   **Models**: Acts as DAOs (Data Access Objects). They abstract raw SQL queries, ensuring the business logic never deals with raw database syntax.
+*   **Services**: The heart of the application. Services handle complex business rules, ensuring controllers remain lightweight.
 
-*   **Direct Balance Updates vs. Ledger System:** In this implementation, the `withdrawable_balance` is updated directly. In a real-world financial system, a **Ledger/Transaction log** append-only table would be preferable. Every adjustment (advance, reconciliation, withdrawal) would write a row to the ledger, and the user's balance would be a materialized view of the sum of those transactions. We opted for direct updates for simplicity as per standard intern assignment expectations, but it's important to acknowledge.
-*   **In-Memory SQLite:** We used SQLite to make the project self-contained and easy to review without needing Docker or a local Postgres instance.
-*   **UUIDs for IDs:** Using UUIDs instead of auto-incrementing integers prevents ID enumeration vulnerabilities and makes distributed database migrations easier in the future.
+---
+
+## 🗄 Database Schema
+
+The system relies on a relational schema with strictly enforced constraints and foreign keys.
+
+| Table | Primary Key | Key Columns | Relationships |
+| :--- | :--- | :--- | :--- |
+| **`users`** | `id` (UUID) | `withdrawable_balance`, `last_withdrawal_time` | Parent |
+| **`sales`** | `id` (UUID) | `status`, `earning`, `advance_paid`, `reconciled` | FK `user_id` -> `users.id` |
+| **`withdrawals`** | `id` (UUID) | `amount`, `status`, `created_at` | FK `user_id` -> `users.id` |
+
+---
+
+## ⚙️ Quick Start
+
+This project was designed for **Zero-Friction Review**. You do not need to install Docker, PostgreSQL, or MySQL. The SQLite database provisions itself entirely in-memory/locally on startup!
+
+### 1. Install Dependencies
+```bash
+npm install
+```
+
+### 2. Start the Server
+```bash
+npm start
+```
+*(The server will boot on port 3000 and instantly generate `payouts.db`)*
+
+### 3. Run the Automated End-to-End Test
+I have included a bash script that simulates the entire lifecycle of the system using `curl`.
+```bash
+# Ensure the server is running in another terminal first!
+./test.sh
+```
+
+---
+
+## 🔌 API Endpoints
+
+Here is a quick reference to the available endpoints. All requests expect and return `application/json`.
+
+| Method | Endpoint | Description | Payload Example |
+| :--- | :--- | :--- | :--- |
+| `POST` | `/api/sales` | Ingest a new affiliate sale | `{"userId": "123", "brand": "BrandX", "earning": 50}` |
+| `POST` | `/api/jobs/advance-payouts` | Triggers the 10% advance job | *(None)* |
+| `POST` | `/api/sales/reconcile` | Reconciles a sale status | `{"saleId": "abc", "status": "approved"}` |
+| `POST` | `/api/withdrawals` | User requests a withdrawal | `{"userId": "123", "amount": 10}` |
+| `POST` | `/api/webhooks/payouts` | Recovery webhook for failed payouts | `{"withdrawalId": "xyz", "status": "failed"}` |
+
+---
+
+## 🛡 Business Rules & Edge Cases
+
+This system was explicitly engineered to handle the complex edge cases outlined in the assignment requirements:
+
+1. **Idempotency in Advance Payouts:** 
+   The payout job uses strict querying (`advance_paid = 0`) combined with the `reconciled` flag. Even if the background job triggers 100 times concurrently, a sale will only ever receive its 10% advance **once**.
+2. **Negative Balances (Graceful Degradation):** 
+   If a user withdraws their 10% advance, and the sale is later `rejected`, the system deducts the advance from their account. This is allowed to result in a negative `withdrawable_balance`, representing a debt. Future approved sales will naturally offset this debt before they can withdraw again.
+3. **Strict 24-Hour Withdrawal Limits:** 
+   The system calculates the exact millisecond difference from the user's `last_withdrawal_time`. Attempts to bypass this limit are caught and rejected by the `WithdrawalService`.
+4. **Resilient Failed Payout Recovery:** 
+   If a webhook fires indicating a payout failed at the gateway, the system automatically credits the funds back to the user's balance and **clears the 24-hour limit**, allowing them to retry their withdrawal immediately.
+
+---
+
+## ⚖️ Design Decisions & Trade-offs
+
+* **SQLite vs. PostgreSQL/MySQL:** 
+  For a take-home assignment, minimizing friction for the reviewer is paramount. SQLite perfectly demonstrates an understanding of relational design, foreign keys, and SQL querying without forcing the reviewer to spin up a Docker container or configure local databases. In a high-traffic production environment, this would naturally be swapped for PostgreSQL.
+* **Direct Balance Updates vs. Ledger System:** 
+  Currently, `withdrawable_balance` is mutated directly via `UPDATE` queries. While sufficient for this scope, a real-world financial system would utilize an **Append-Only Ledger**. Every adjustment would write a row to a ledger table, and the user's current balance would be a materialized view of the sum of those transactions, providing an immutable audit trail.
+* **UUIDs for Primary Keys:** 
+  Instead of auto-incrementing integers, UUIDs (`v4`) were used across all tables to prevent ID enumeration vulnerabilities and to prepare the schema for potential future database sharding.
+
+---
+<div align="center">
+  <i>Built with passion by Rohit.</i>
+</div>
